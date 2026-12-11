@@ -1,7 +1,21 @@
+/**
+ * @file ST7066U.hpp
+ * @author Adam Jackson (contact@adamjackson.com)
+ * @brief The ST7066U is an HD44780 compatible controller used for driving LCD
+ * displays. This driver provides a simple access wrapper around the control
+ * registers.
+ *
+ * @version 1.0
+ * @date 2026-11-17
+ *
+ * @copyright Copyright (c) 2026
+ *
+ */
 #pragma once
 
 #include <mmio/chips/ParallelChip.hpp>
 #include <mmio/MMIO.hpp>
+#include <sys/types.h>
 
 namespace MMIO::Chips::Sitronix::ST7066U
 {
@@ -9,6 +23,14 @@ namespace MMIO::Chips::Sitronix::ST7066U
     static constexpr uint8_t MaxCols = 40;
     static constexpr uint8_t MaxCharsPerChip = 80;
 
+    // include this in the ctx that is passed to the ST7066U
+    struct ControlPins
+    {
+        uint8_t rs : 1 = 0; // 1 = instruction, 0 = data
+        uint8_t rw : 1 = 0; // 1 = read, 0 = write
+        uint8_t e1 : 1 = 0;
+        uint8_t e2 : 1 = 0; // not used on single-controller displays
+    };
 
     // static commands that have no modifications. These are always the same
     struct Instructions
@@ -29,7 +51,6 @@ namespace MMIO::Chips::Sitronix::ST7066U
         Line,
         Block
     };
-
 
     namespace EntryModeSet
     {
@@ -119,40 +140,40 @@ namespace MMIO::Chips::Sitronix::ST7066U
         static constexpr uint16_t Base = 0b1000'0000;
         static constexpr Field<ReadWrite, 6, 0> Address{};
 
-        /**
-         * @brief calculates the offset for a given row/column combination. This
-         * calculation gets a little hairy because it's entirely dependent on
-         * how many rows/columns there are in the display.
-         *
-         * For instance, a single ST7066U controller can manipulate up to 80
-         * characters.
-         *
-         * This could mean 80x1 or 40x2 at most. But there can be less characters
-         * per line. Such as 16x2, or 16x4, or 20x4.
-         *
-         * The key takeaway here is that internally, there really isn't any
-         * "rows" or "columns". It's basically just contiguous memory starting
-         * at 0x00.
-         *
-         * @param row
-         * @param col
-         * @return uint8_t
-         */
-        template <uint8_t DispRows, uint8_t DispCols>
-        static uint8_t GetOffset(uint8_t row, uint8_t col)
-        {
-            if (DispRows * DispCols > MaxCharsPerChip) {
-                 uint8_t offset = col;
-                 if (row & 1) { // rows 1 & 3
-                    offset += 0x40;
-                 }
+        // /**
+        //  * @brief calculates the offset for a given row/column combination. This
+        //  * calculation gets a little hairy because it's entirely dependent on
+        //  * how many rows/columns there are in the display.
+        //  *
+        //  * For instance, a single ST7066U controller can manipulate up to 80
+        //  * characters.
+        //  *
+        //  * This could mean 80x1 or 40x2 at most. But there can be less characters
+        //  * per line. Such as 16x2, or 16x4, or 20x4.
+        //  *
+        //  * The key takeaway here is that internally, there really isn't any
+        //  * "rows" or "columns". It's basically just contiguous memory starting
+        //  * at 0x00.
+        //  *
+        //  * @param row
+        //  * @param col
+        //  * @return uint8_t
+        //  */
+        // template <uint8_t DispRows, uint8_t DispCols>
+        // static uint8_t GetOffset(uint8_t row, uint8_t col)
+        // {
+        //     if (DispRows * DispCols > MaxCharsPerChip) {
+        //          uint8_t offset = col;
+        //          if (row & 1) { // rows 1 & 3
+        //             offset += 0x40;
+        //          }
 
-                 return offset;
-            }
-            else {
-                return row * DispRows + col;
-            }
-        }
+        //          return offset;
+        //     }
+        //     else {
+        //         return row * DispRows + col;
+        //     }
+        // }
     };
 
     struct Status
@@ -162,17 +183,21 @@ namespace MMIO::Chips::Sitronix::ST7066U
         static constexpr Field<ReadWrite, 6, 0> Address{};
     };
 
-    struct WriteRAM
-    {
-        static constexpr uint16_t Base = 0b0000'0000;
-        static constexpr Field<ReadWrite, 7, 0> Data{};
+    enum BusMode {
+        _4Bit,
+        _8Bit
     };
+    // struct WriteRAM
+    // {
+    //     static constexpr uint16_t Base = 0b0000'0000;
+    //     static constexpr Field<ReadWrite, 7, 0> Data{};
+    // };
 
-    struct ReadRAM
-    {
-        static constexpr uint16_t Base = 0b0000'0000;
-        static constexpr Field<ReadWrite, 7, 0> Data{};
-    };
+    // struct ReadRAM
+    // {
+    //     static constexpr uint16_t Base = 0b0000'0000;
+    //     static constexpr Field<ReadWrite, 7, 0> Data{};
+    // };
 
     struct ST7066UConfig
     {
@@ -180,7 +205,6 @@ namespace MMIO::Chips::Sitronix::ST7066U
         using CursorSetting = CursorControl::CursorSetting;
         using CursorDir = EntryModeSet::CursorDir;
         using DispShift = EntryModeSet::DispShift;
-        using BusMode = ParallelChip::BusMode;
 
         BusMode busMode = BusMode::_4Bit;
         FontMode fontMode = FontMode::Mode5x8;
@@ -191,8 +215,7 @@ namespace MMIO::Chips::Sitronix::ST7066U
         CursorSetting cursorSetting = CursorSetting::ShiftCursorRight;
     };
 
-    template <uint8_t Rows, uint8_t Cols>
-    class ST7066U : public ParallelChip
+    class ST7066U : public ParallelChip<ControlPins>
     {
         using FunctionSet = FunctionSet::FunctionSet;
         using CursorControl = CursorControl::CursorControl;
@@ -200,76 +223,40 @@ namespace MMIO::Chips::Sitronix::ST7066U
 
     public:
 
-        ST7066U(ST7066UConfig& config_)
-            : config(config_)
-        {
-            static_assert(Rows > 0, "ST7066U Must have at least 1 row");
-            static_assert(Rows <= MaxRows, "ST7066U Can only support a max of 4 rows");
-            static_assert(Cols > 0, "ST7066U Must have at least 1 column");
-            static_assert(Cols <= MaxCols, "ST7066U Can only support a max of 40 columns");
+        ST7066U(uint8_t rows_, uint8_t cols_, ST7066UConfig& config_);
 
-            clearDisplay = Instructions::ClearDisplay;
-            returnHome = Instructions::ReturnHome;
-            entryMode = EntryModeSet::Base;
-            dispCtrl = DisplayControl::Base;
-            cursorCtrl = CursorControl::Base;
-            busCtrl = FunctionSet::Base;
-            CGRAMCtrl = SetCGRAM::Base;
-            DDRAMCtrl = SetDDRAM::Base;
-        }
-
-        ST7066U()
-            : ST7066U({})
-        {}
-
-        void Initialize()
-        {
-            entryMode[EntryModeSet::CursorDirection] = config.cursorDir;
-            entryMode[EntryModeSet::ShiftDisplay] = config.shiftDisplay;
-
-            dispCtrl[DisplayControl::DisplayOn] = config.displayOn;
-            // dispCtrl[DisplayControl::CursorBlink] = config.
-            // dispCtrl[DisplayControl::CursorOn] = config.cursorSetting;
-
-            cursorCtrl[CursorControl::Setting] = config.cursorSetting;
-
-            busCtrl[FunctionSet::BusMode] = config.busMode;
-            // ensure the parent also gets this information. It informs it of
-            // how to use the transfer function
-            SetBusMode(config.busMode);
-
-            busCtrl[FunctionSet::FontMode] = config.fontMode;
-        }
+        void Initialize();
 
         /**
         * @brief Clears the screen and moves to 0,0
         */
-        bool ClearDisplay()
-        {
-            return WriteCommand(Instructions::ClearDisplay);
-        }
+        bool ClearDisplay();
 
-        bool EnableCursor()
-        {
-            dispCtrl[DisplayControl::CursorOn] = 1;
-            return WriteCommand(dispCtrl.Value()); 
-        }
+        bool EnableCursor();
 
-        void DisableCursor()
-        {
-            dispCtrl[DisplayControl::CursorOn] = 0;
-            return WriteCommand(dispCtrl.Value());
-        }
+        bool DisableCursor();
 
-        void Put(char c)
-        {
-            return WriteChar(c);
-        }
+        void Put(char c);
+
+        /**
+         * @brief Reads the character at the current cursor position
+         *
+         * @return char
+         */
+        char Get();
+
+        /**
+         * @brief Reads the character at the specified cursor position
+         *
+         * @param row
+         * @param col
+         * @return char
+         */
+        char Get(uint8_t row, uint8_t col);
 
         void SetCursorStyle(CursorStyle style);
-        void SetCursorBlink(bool shouldBlink);
 
-        void SetConfig(ST7066UConfig& config_) const { config = config_; }
+        void SetCursorBlink(bool shouldBlink);
 
         /**
          * @brief Set the Cursor Position to a specified row and column.
@@ -279,27 +266,10 @@ namespace MMIO::Chips::Sitronix::ST7066U
          * @param row
          * @param col
          */
-        void SetCursorPos(uint8_t row, uint8_t col)
-        {
-            if (row > MaxRows) {
-                row = MaxRows - 1;
-            }
-
-            if (col > MaxCols) {
-                col = MaxCols - 1;
-            }
-
-            DDRAMCtrl[SetDDRAM::Address] = SetDDRAM::GetOffset<Rows, Cols>(row, col);
-
-            return WriteCommand(DDRAMCtrl.Value());
-        }
+        void SetCursorPos(uint8_t row, uint8_t col);
 
     private:
-        union
-        {
-            bool rs : 1;
-            bool rw : 1;
-        } ControlPins;
+        ControlPins ctrl; // just flags, not the actual pin numbers
 
         BitField<uint8_t> clearDisplay;
         BitField<uint8_t> returnHome;
@@ -310,19 +280,64 @@ namespace MMIO::Chips::Sitronix::ST7066U
         BitField<uint8_t> CGRAMCtrl;
         BitField<uint8_t> DDRAMCtrl;
 
-        BitField<uint8_t> character;
-
         ST7066UConfig& config;
 
-        bool WriteCommand(uint8_t byte)
-        {
-            return Transfer(false, false, byte);
-        }
+        uint8_t NumChips = 1;
 
-        bool WriteChar(uint8_t byte)
-        {
-            return Transfer(true, false, byte);
-        }
-        
+        uint8_t numRows;
+        uint8_t numCols;
+
+        uint8_t row;
+        uint8_t col;
+
+        BusMode mode;
+
+        uint8_t RAMOffsets[4] = {
+            0x00,
+            0x40,
+            0x00,
+            0x40
+        };
+
+        /**
+         * @brief The RAM for the chip splits into 2 banks:
+         * Bank 0: 0x00 - 0x27 (first 40 characters)
+         * Bank 1: 0x40 - 0x67 (second 40 characters)
+         *
+         * The actual offsets are determined by number of rows and columns
+         * per row.
+         *
+         * Since the display can only show a max of 80 characters, the typical
+         * configurations are 16x2, 20x2, 16x4, 20x4 and 40x2. In the 16x2, 20x2
+         * and 40x2 cases, it just uses bank 0 for the first line, and bank 1
+         * for the second line. In the 16x4 and 20x4, lines 1 & 3 use bank0, and
+         * lines 2 & 4 use bank1. 40x4 is a special case because it uses 2 chips
+         * that are mutliplexed. So it really only uses 2 banks, but it goes to
+         * 2 separate chips
+         * @param rows
+         * @param cols
+         */
+        void CalcRAMOffsets(uint8_t rows, uint8_t cols);
+
+        bool BusTransfer(uint8_t& d);
+
+        // helpers that set the proper control bits and then forwards it to the
+        // transfer function
+        bool InstructionRead(uint8_t& rb);
+        bool InstructionWrite(uint8_t byte);
+
+        bool DataRead(uint8_t& rb);
+        bool DataWrite(uint8_t byte);
+    };
+
+    template <uint8_t Rows, uint8_t Cols>
+    class ST7066UDisplay : public ST7066U
+    {
+        static_assert(Rows > 0, "ST7066U Must have at least 1 row");
+        static_assert(Rows <= MaxRows, "ST7066U Can only support a max of 4 rows");
+        static_assert(Cols > 0, "ST7066U Must have at least 1 column");
+        static_assert(Cols <= MaxCols, "ST7066U Can only support a max of 40 columns");
+    public:
+        explicit ST7066UDisplay(ST7066UConfig& cfg) : ST7066U(Rows, Cols, cfg) {}
     };
 }
