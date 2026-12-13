@@ -22,21 +22,52 @@ namespace MMIO::Chips::Sitronix::ST7066U
     static constexpr uint8_t MaxRows = 4;
     static constexpr uint8_t MaxCols = 40;
     static constexpr uint8_t MaxCharsPerChip = 80;
+    static constexpr uint32_t DefaultDelay = 40;
+
+    enum EnableSel
+    {
+        E1,
+        E2
+    };
+
+    enum CommandType
+    {
+        Instruction,
+        Data
+    };
+
+    enum RW
+    {
+        Write,
+        Read
+    };
 
     // include this in the ctx that is passed to the ST7066U
     struct ControlPins
     {
-        uint8_t rs : 1 = 0; // 1 = instruction, 0 = data
-        uint8_t rw : 1 = 0; // 1 = read, 0 = write
-        uint8_t e1 : 1 = 0;
-        uint8_t e2 : 1 = 0; // not used on single-controller displays
+        uint8_t rs : 1 = CommandType::Instruction; // 0 = instruction, 1 = data
+        uint8_t rw : 1 = RW::Write; // 1 = read, 0 = write
+        // different than the above 2, since this only specifies *which* enable
+        // to control, not what value to set it to. This is only relevant for
+        // 2 chip displays, and will stay 0 for 1 chip displays
+        uint8_t en : 1 = EnableSel::E1;
     };
 
-    // static commands that have no modifications. These are always the same
+    // static commands that have no modifications and base commands
     struct Instructions
     {
         static constexpr uint8_t ClearDisplay   = 0b0000'0001;
-        static constexpr uint8_t ReturnHome  = 0b0000'0010;
+        static constexpr uint8_t ReturnHome     = 0b0000'0010;
+        static constexpr uint8_t EntryModeSet   = 0b0000'0100;
+        static constexpr uint8_t DisplayControl = 0b0000'1000;
+        static constexpr uint8_t CursorControl  = 0b0001'0000;
+        static constexpr uint8_t FunctionSet    = 0b0010'0000;
+        static constexpr uint8_t SetCGRAM       = 0b0100'0000;
+        static constexpr uint8_t SetDDRAM       = 0b1000'0000;
+
+        // this is the byte that's sent at the beginning of the initialization
+        // sequence. It is always the same regardless of bus mode
+        static constexpr uint8_t InitialByte    = 0b0011'0000;
     };
 
     struct Shared
@@ -68,10 +99,6 @@ namespace MMIO::Chips::Sitronix::ST7066U
 
         struct EntryModeSet
         {
-            // the starting point of the command to be modified. Write this
-            // into the bitfield before modifying it.
-            static constexpr uint16_t Base = 0b0000'0100;
-
             static constexpr Field<ReadWrite, 1> CursorDirection{};
             static constexpr Field<ReadWrite, 0> ShiftDisplay{};
 
@@ -80,7 +107,6 @@ namespace MMIO::Chips::Sitronix::ST7066U
 
     struct DisplayControl
     {
-        static constexpr uint16_t Base = 0b0000'1000;
         static constexpr Field<ReadWrite, 2> DisplayOn{};
         static constexpr Field<ReadWrite, 1> CursorOn{};
         static constexpr Field<ReadWrite, 0> CursorBlink{};
@@ -98,7 +124,6 @@ namespace MMIO::Chips::Sitronix::ST7066U
 
         struct CursorControl
         {
-            static constexpr uint16_t Base = 0b0001'0000;
             static constexpr Field<ReadWrite, 3, 2> Setting{};
         };
     }
@@ -121,8 +146,6 @@ namespace MMIO::Chips::Sitronix::ST7066U
 
         struct FunctionSet
         {
-            static constexpr uint16_t Base = 0b0010'0000;
-
             static constexpr Field<ReadWrite, 4> BusMode{};
             static constexpr Field<ReadWrite, 3> NumLines{};
             static constexpr Field<ReadWrite, 2> FontMode{};
@@ -131,54 +154,16 @@ namespace MMIO::Chips::Sitronix::ST7066U
 
     struct SetCGRAM
     {
-        static constexpr uint16_t Base = 0b0100'0000;
         static constexpr Field<ReadWrite, 5, 0> Address{};
     };
 
     struct SetDDRAM
     {
-        static constexpr uint16_t Base = 0b1000'0000;
         static constexpr Field<ReadWrite, 6, 0> Address{};
-
-        // /**
-        //  * @brief calculates the offset for a given row/column combination. This
-        //  * calculation gets a little hairy because it's entirely dependent on
-        //  * how many rows/columns there are in the display.
-        //  *
-        //  * For instance, a single ST7066U controller can manipulate up to 80
-        //  * characters.
-        //  *
-        //  * This could mean 80x1 or 40x2 at most. But there can be less characters
-        //  * per line. Such as 16x2, or 16x4, or 20x4.
-        //  *
-        //  * The key takeaway here is that internally, there really isn't any
-        //  * "rows" or "columns". It's basically just contiguous memory starting
-        //  * at 0x00.
-        //  *
-        //  * @param row
-        //  * @param col
-        //  * @return uint8_t
-        //  */
-        // template <uint8_t DispRows, uint8_t DispCols>
-        // static uint8_t GetOffset(uint8_t row, uint8_t col)
-        // {
-        //     if (DispRows * DispCols > MaxCharsPerChip) {
-        //          uint8_t offset = col;
-        //          if (row & 1) { // rows 1 & 3
-        //             offset += 0x40;
-        //          }
-
-        //          return offset;
-        //     }
-        //     else {
-        //         return row * DispRows + col;
-        //     }
-        // }
     };
 
     struct Status
     {
-        static constexpr uint16_t Base = 0b0000'0000;
         static constexpr Field<ReadWrite, 7> Busy{};
         static constexpr Field<ReadWrite, 6, 0> Address{};
     };
@@ -187,17 +172,6 @@ namespace MMIO::Chips::Sitronix::ST7066U
         _4Bit,
         _8Bit
     };
-    // struct WriteRAM
-    // {
-    //     static constexpr uint16_t Base = 0b0000'0000;
-    //     static constexpr Field<ReadWrite, 7, 0> Data{};
-    // };
-
-    // struct ReadRAM
-    // {
-    //     static constexpr uint16_t Base = 0b0000'0000;
-    //     static constexpr Field<ReadWrite, 7, 0> Data{};
-    // };
 
     struct ST7066UConfig
     {
@@ -214,6 +188,8 @@ namespace MMIO::Chips::Sitronix::ST7066U
         DispShift shiftDisplay = DispShift::Off;
         CursorSetting cursorSetting = CursorSetting::ShiftCursorRight;
     };
+
+    using DelayFn = void (*)(uint32_t delayUsec);
 
     class ST7066U : public ParallelChip<ControlPins>
     {
@@ -268,7 +244,11 @@ namespace MMIO::Chips::Sitronix::ST7066U
          */
         void SetCursorPos(uint8_t row, uint8_t col);
 
+        void SetDelayFn(DelayFn fn);
+
     private:
+        ST7066UConfig& config;
+
         ControlPins ctrl; // just flags, not the actual pin numbers
 
         BitField<uint8_t> clearDisplay;
@@ -280,7 +260,6 @@ namespace MMIO::Chips::Sitronix::ST7066U
         BitField<uint8_t> CGRAMCtrl;
         BitField<uint8_t> DDRAMCtrl;
 
-        ST7066UConfig& config;
 
         uint8_t NumChips = 1;
 
@@ -290,14 +269,16 @@ namespace MMIO::Chips::Sitronix::ST7066U
         uint8_t row;
         uint8_t col;
 
-        BusMode mode;
-
         uint8_t RAMOffsets[4] = {
             0x00,
             0x40,
             0x00,
             0x40
         };
+
+        DelayFn delayFn = nullptr;
+
+        void InitSequence();
 
         /**
          * @brief The RAM for the chip splits into 2 banks:
@@ -328,6 +309,9 @@ namespace MMIO::Chips::Sitronix::ST7066U
 
         bool DataRead(uint8_t& rb);
         bool DataWrite(uint8_t byte);
+
+        void Delay(uint32_t usec);
+
     };
 
     template <uint8_t Rows, uint8_t Cols>

@@ -39,44 +39,9 @@ public:
 protected:
     bool Transfer(uint8_t& data_, T ctrlPins)
     {
-        // dataView = data_;
-
-        // if (mode == BusMode::_4Bit) {
-        //     bool success = transferFn != nullptr ? true : false;
-
-        //     if (!success) {
-        //         return false;
-        //     }
-
-        //     uint8_t high = dataView[Nibbles::High] << 4;
-        //     uint8_t low = dataView[Nibbles::Low] << 4;
-
-        //     success &= transferFn(ctx, high, ctrlPins);
-        //     success &= transferFn(ctx, low, ctrlPins);
-
-        //     // dataView[Nibbles::High] = high;
-        //     // dataView[Nibbles::Low] = low;
-
-        //     // data_ = dataView.Value();
-
-        //     return success;
-        // }
-        // else if (mode == BusMode::_8Bit) {
-        //     return transferFn && transferFn(ctx, data_, ctrlPins);
-        // }
-
         return transferFn && transferFn(ctx, data_, ctrlPins);
     }
 
     void* ctx = nullptr;
     TransferFn transferFn = nullptr;
-
-private:
-
-    BitField<uint8_t> dataView;
-    struct Nibbles
-    {
-        static constexpr Field<ReadWrite, 7, 4> High{};
-        static constexpr Field<ReadWrite, 3, 0> Low{};
-    };
 };

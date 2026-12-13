@@ -5,38 +5,67 @@ namespace MMIO::Chips::Sitronix::ST7066U
 {
     ST7066U::ST7066U(uint8_t rows_, uint8_t cols_, ST7066UConfig& config_)
         : config(config_)
+        , clearDisplay(Instructions::ClearDisplay)
+        , returnHome(Instructions::ReturnHome)
+        , entryMode(Instructions::EntryModeSet)
+        , dispCtrl(Instructions::DisplayControl)
+        , cursorCtrl(Instructions::CursorControl)
+        , busCtrl(Instructions::FunctionSet)
+        , CGRAMCtrl(Instructions::SetCGRAM)
+        , DDRAMCtrl(Instructions::SetDDRAM)
         , numRows(rows_)
         , numCols(cols_)
-    {
-        returnHome = Instructions::ReturnHome;
-        entryMode = EntryModeSet::Base;
-        dispCtrl = DisplayControl::Base;
-        cursorCtrl = CursorControl::Base;
-        busCtrl = FunctionSet::Base;
-        CGRAMCtrl = SetCGRAM::Base;
-        DDRAMCtrl = SetDDRAM::Base;
-
-        CalcRAMOffsets(numRows, numCols);
-    }
-
-    void ST7066U::Initialize()
+        , row(0)
+        , col(0)
     {
         entryMode[EntryModeSet::CursorDirection] = config.cursorDir;
         entryMode[EntryModeSet::ShiftDisplay] = config.shiftDisplay;
 
         dispCtrl[DisplayControl::DisplayOn] = config.displayOn;
-        // dispCtrl[DisplayControl::CursorBlink] = config.
+        // dispCtrl[DisplayControl::CursorBlink] = config
         // dispCtrl[DisplayControl::CursorOn] = config.cursorSetting;
 
         cursorCtrl[CursorControl::Setting] = config.cursorSetting;
 
+        busCtrl[FunctionSet::FontMode] = config.fontMode;
         busCtrl[FunctionSet::BusMode] = config.busMode;
 
-        busCtrl[FunctionSet::FontMode] = config.fontMode;
+        CalcRAMOffsets(numRows, numCols);
+    }
 
-        mode = config.busMode;
+    void ST7066U::InitSequence()
+    {
+        Delay(45000); // > 40ms
 
-        // WRite
+        InstructionWrite(Instructions::InitialByte);
+
+        // send the actual bus control parameters
+        InstructionWrite(busCtrl.Value());
+
+        Delay(DefaultDelay);
+
+        // write this again, no idea why, but the datasheet says to
+        InstructionWrite(busCtrl.Value());
+
+        Delay(DefaultDelay);
+
+        InstructionWrite(Instructions::ClearDisplay);
+
+        Delay(2000); // > 1.52ms
+
+        // write the entrymode values specified by the config struct
+        InstructionWrite(entryMode.Value());
+    }
+
+    void ST7066U::Initialize()
+    {
+        ctrl.en = EnableSel::E1;
+        InitSequence();
+
+        if (NumChips == 2) {
+            ctrl.en = EnableSel::E2;
+            InitSequence();
+        }
     }
 
     bool ST7066U::ClearDisplay()
@@ -60,19 +89,21 @@ namespace MMIO::Chips::Sitronix::ST7066U
     {
         uint8_t lCol = col;
         uint8_t lRow = row;
+
         if (DataWrite(c)) {
             lCol++;
             if (lCol == numCols) {
                 lCol = 0;
                 lRow++;
-                // ctrl.en = lRow > 2 ? 1 : 0;
                 if (lRow == numRows) {
                     lRow = 0;
                 }
             }
+        }
 
-            col = lCol;
-            row = lRow;
+        // only do this if the position actually changed
+        if (lRow != row || lCol != col) {
+            SetCursorPos(lRow, lCol);
         }
     }
 
@@ -87,21 +118,44 @@ namespace MMIO::Chips::Sitronix::ST7066U
 
     }
 
-    void ST7066U::SetCursorPos(uint8_t row, uint8_t col)
+    void ST7066U::SetCursorPos(uint8_t row_, uint8_t col_)
     {
-        if (row >= MaxRows) {
-            row = MaxRows - 1;
+        if (row_ >= MaxRows) {
+            row_ = MaxRows - 1;
         }
 
-        if (col >= MaxCols) {
-            col = MaxCols - 1;
+        if (col_ >= MaxCols) {
+            col_ = MaxCols - 1;
         }
 
-        DDRAMCtrl[SetDDRAM::Address] = RAMOffsets[row] + col;
+        // check to see if we switched from e1 to e2.
+        // In this check, row = current row and row_ = row we wish to move to.
+        if (NumChips == 2) {
+            // possible row numbers are:
+            // 0 (0b00) - e1
+            // 1 (0b01) - e1
+            // 2 (0b10) - e2
+            // 3 (0b11) - e2
+            // If moving from e1 to e2 or from e2 to e1, we just need to
+            // look at bit 1, bit 0 is irrelevant
+            if ((row & 2) != (row_ & 2)) {
+                // if current row bit 1 is non-zero, it means we're on
+                // lines 2 or 3, which means e2, and we're switching to e1
+                // otherwise, we're switching from e1 to e2.
+                // Either way, disable the cursor on the current chip, then
+                // enable it on the other chip
+                ctrl.en = (row & 2) ? EnableSel::E2 : EnableSel::E1;
+                DisableCursor();
+                ctrl.en++;
+                EnableCursor();
+            }
+        }
+
+        DDRAMCtrl[SetDDRAM::Address] = RAMOffsets[row_] + col_;
 
         if (InstructionWrite(DDRAMCtrl.Value())) {
-            this->row = row;
-            this->col = col;
+            row = row_;
+            col = col_;
         }
     }
 
@@ -120,7 +174,6 @@ namespace MMIO::Chips::Sitronix::ST7066U
         }
 
         return '\0';
-
     }
 
     char ST7066U::Get()
@@ -149,7 +202,7 @@ namespace MMIO::Chips::Sitronix::ST7066U
         }
 
         // if we have more than 20 columns per line, OR more than 80 total
-        // characters we can can only have at most lines for a single chip
+        // characters we can can only have at most 2 lines for a single chip
         // (i.e. 21x2 to 40x2). However, there does exist larger displays
         // such as 40x4. In these cases, the display is actually 2 chips
         // mulitplexed together. Lines 1 & 2 go to the first chip's bank 0
@@ -159,135 +212,62 @@ namespace MMIO::Chips::Sitronix::ST7066U
 
     bool ST7066U::BusTransfer(uint8_t& data)
     {
-        if (mode == BusMode::_8Bit) {
+        if (config.busMode == BusMode::_8Bit) {
             return Transfer(data, ctrl);
         }
 
         bool ok = true;
 
-        // 4-bit: nibbles travel on D7..D4. I would use BitFields here, but
-        // that actually makes the code _more_ confusing
-        uint8_t high = data & 0xF0;
-        uint8_t low = data << 4;
         BitField<uint8_t> dataView;
 
-        ok &= Transfer(high, ctrl);
-        dataView[Shared::HighNib] = high >> 4;
+        // 4-bit: nibbles travel on D7..D4. I would use BitFields here, but
+        // that actually makes the code _more_ confusing
+        uint8_t transferData = data & 0xf0;
+        ok &= Transfer(transferData, ctrl);
+        dataView[Shared::HighNib] = transferData >> 4;
 
-        ok &= Transfer(low, ctrl);
-        dataView[Shared::LowNib] = low >> 4;
+        transferData = data << 4;
+        ok &= Transfer(transferData, ctrl);
+        dataView[Shared::LowNib] = transferData >> 4;
 
         data = dataView.Value();
 
         return ok;
-
     }
 
 
     bool ST7066U::InstructionRead(uint8_t& rb)
     {
-        ctrl.rs = 0;
-        ctrl.rw = 1;
+        ctrl.rs = CommandType::Instruction;
+        ctrl.rw = RW::Read;
         return BusTransfer(rb);
-        // if (mode == BusMode::_8Bit) {
-        //     return Transfer(rb, ctrl);
-        // }
-        // else if (mode == BusMode::_4Bit) {
-        //     bool ok = true;
-
-        //     uint8_t ret;
-        //     BitField<uint8_t> result;
-
-        //     // in 4 bit mode, the data is at pins d7..d4, so shift them down
-        //     ok &= Transfer(ret, ctrl);
-        //     result[Shared::HighNib] = ret >> 4;
-
-        //     ok &= Transfer(ret, ctrl);
-        //     result[Shared::LowNib] = ret >> 4;
-
-        //     rb = result.Value();
-
-        //     return ok;
-        // }
-
-        // return false;
     }
 
     bool ST7066U::InstructionWrite(uint8_t byte)
     {
-        ctrl.rs = 0;
-        ctrl.rw = 0;
+        ctrl.rs = CommandType::Instruction;
+        ctrl.rw = RW::Write;
         return BusTransfer(byte);
-
-        // if (mode == BusMode::_8Bit) {
-        //     return Transfer(byte, ctrl);
-        // }
-        // else if (mode == BusMode::_4Bit) {
-        //     bool ok = true;
-
-        //     uint8_t high = byte & 0xF0;
-        //     uint8_t low = byte << 4;
-
-        //     ok &= Transfer(high, ctrl);
-        //     ok &= Transfer(low, ctrl);
-
-        //     return ok;
-        // }
-
-        // return false;
     }
 
     bool ST7066U::DataRead(uint8_t& rb)
     {
-        ctrl.rs = 1;
-        ctrl.rw = 1;
+        ctrl.rs = CommandType::Data;
+        ctrl.rw = RW::Read;
         return BusTransfer(rb);
-
-        // if (mode == BusMode::_8Bit) {
-        //     return Transfer(rb, ctrl);
-        // }
-        // else if (mode == BusMode::_4Bit) {
-        //     bool ok = true;
-
-        //     uint8_t ret;
-        //     BitField<uint8_t> result;
-
-        //     // in 4 bit mode, the data is at pins d7..d4, so shift them down
-        //     ok &= Transfer(ret, ctrl);
-        //     result[Shared::HighNib] = ret >> 4;
-
-        //     ok &= Transfer(ret, ctrl);
-        //     result[Shared::LowNib] = ret >> 4;
-
-        //     rb = result.Value();
-
-        //     return ok;
-        // }
-
-        // return false;
     }
 
     bool ST7066U::DataWrite(uint8_t byte)
     {
-        ctrl.rs = 1;
-        ctrl.rw = 0;
+        ctrl.rs = CommandType::Data;
+        ctrl.rw = RW::Write;
         return BusTransfer(byte);
-
-        // if (mode == BusMode::_8Bit) {
-        //     return Transfer(byte, ctrl);
-        // }
-        // else if (mode == BusMode::_4Bit) {
-        //     bool ok = true;
-
-        //     uint8_t high = byte & 0xF0;
-        //     uint8_t low = byte << 4;
-
-        //     ok &= Transfer(high, ctrl);
-        //     ok &= Transfer(low, ctrl);
-
-        //     return ok;
-        // }
-
-        // return false;
     }
+
+    void ST7066U::Delay(uint32_t usec) {
+        if (delayFn) {
+            delayFn(usec);
+        }
+    }
+
 }
